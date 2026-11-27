@@ -13,9 +13,9 @@
   The door to a Karaomate room. The room's QR code opens this page (on the internet, so it opens
   even on mobile data), with the room in the link after # (never sent to this site):
     #r=CODE&h=MAC-ADDRESS:PORT&w=WI-FI-NAME&q=1   (q=1: the host shows a QR code for the Wi‑Fi)
-  It looks for the Mac from the phone (the app's icon at the Mac's address): found, it goes
-  straight into the room; not found, it says to join the room's Wi‑Fi first, keeps looking, and
-  goes in once it can. Plain files, nothing on a server: the Mac is still the only one.
+  It opens the room at once: on the room's Wi‑Fi that's it. Not open after a little while (on
+  mobile data the Mac can't be reached), it stops and says to join the room's Wi‑Fi first, keeps
+  trying, and goes in once it can. Plain files, nothing on a server: the Mac is still the only one.
 -->
 <style>
   :root {
@@ -102,7 +102,7 @@
   'use strict';
   const TEXT = {
     th: {
-      looking: 'กำลังหาห้อง', found: 'เจอห้องแล้ว', room: (c) => `ห้อง ${c}`,
+      looking: 'กำลังหาห้อง', room: (c) => `ห้อง ${c}`,
       title: 'ยังไม่ได้ต่อ Wi‑Fi ของห้อง',
       say: (w) => w ? `ห้องนี้ใช้ Wi‑Fi <b>“${w}”</b> ต่อก่อนนะ แล้วเดี๋ยวพาเข้าห้องให้เอง`
                     : 'ห้องนี้ใช้ Wi‑Fi เดียวกับ Mac ที่เปิดห้อง ต่อก่อนนะ แล้วเดี๋ยวพาเข้าห้องให้เอง',
@@ -113,7 +113,7 @@
       broken: 'ลิงก์นี้ไม่ครบ', brokenSay: 'ลองสแกน QR บนจออีกครั้งนะ'
     },
     en: {
-      looking: 'Finding the room', found: 'Found it', room: (c) => `Room ${c}`,
+      looking: 'Finding the room', room: (c) => `Room ${c}`,
       title: 'You’re not on the room’s Wi‑Fi yet',
       say: (w) => w ? `This room is on the Wi‑Fi <b>“${w}”</b>. Join it first and we’ll take you in.`
                     : 'This room is on the same Wi‑Fi as the Mac running it. Join it first and we’ll take you in.',
@@ -162,32 +162,23 @@
   $('lookText').textContent = T.looking;
   $('lookCode').textContent = T.room(code);
 
-  // Is the Mac there? Its icon is asked for at its address; a fresh link each time, so an icon
-  // kept from an earlier visit doesn't count. Nothing back within the time: not there.
-  function findMac(wait = 2500) {
-    return new Promise((done) => {
-      const img = new Image();
-      let over = false;
-      const end = (ok) => {
-        if (over) return;
-        over = true; clearTimeout(timer);
-        img.onload = img.onerror = null;
-        done(ok);
-      };
-      const timer = setTimeout(() => end(false), wait);
-      img.onload = () => end(img.naturalWidth > 0);
-      img.onerror = () => end(false);
-      img.src = `http://${host}/icon.png?door=${Date.now()}`;
-    });
-  }
-
-  // In: this page leaves the history, so Back from the room doesn't land here and bounce back.
-  let going = false;
-  function goIn() {
-    if (going) return;
-    going = true;
-    $('lookText').textContent = T.found;
-    show('look');
+  // Is the Mac there? A page on the internet may not load anything from a home address (the
+  // browser blocks it), but it may open one. So the room is opened at once; on the room's Wi‑Fi
+  // it opens in a moment. Still not open after a little while (a phone on mobile data can't
+  // reach a home address, and it just waits): the opening is stopped and the steps show instead.
+  // This page leaves the history once the room opens (replace), so Back from the room doesn't
+  // land here and bounce back in.
+  const WAIT = 2500, AGAIN = 6000;
+  let trying = 0, again = 0;
+  function tryRoom() {
+    if (trying) return;
+    clearTimeout(again);
+    trying = setTimeout(() => {
+      window.stop();   // still here: the room isn't reachable from this phone
+      trying = 0;
+      show('warn');
+      if (!document.hidden) again = setTimeout(tryRoom, AGAIN);
+    }, WAIT);
     location.replace(roomURL);
   }
 
@@ -206,29 +197,18 @@
     $('steps').innerHTML = steps.map((s, i) => `<li><span class="num">${i + 1}</span><span>${s}</span></li>`).join('');
     $('warnNote').textContent = T.note;
     $('go').textContent = T.go;
-    // Straight to the Mac, found or not (if this page can't look, the guest still gets in).
-    $('go').onclick = () => { going = true; location.replace(roomURL); };
+    // Straight to the room, for as long as it takes.
+    $('go').onclick = () => { clearTimeout(trying); clearTimeout(again); trying = 1; location.replace(roomURL); };
   }
 
-  // Not found: the steps, and it keeps looking (every few seconds, and as soon as the guest
-  // comes back from the Camera or Settings), going in once the Mac answers.
-  let looking = false, timer = 0;
-  async function look() {
-    if (looking || going) return;
-    looking = true;
-    const ok = await findMac();
-    looking = false;
-    if (ok) return goIn();
-    show('warn');
-    clearTimeout(timer);
-    if (!document.hidden) timer = setTimeout(look, 3000);
-  }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) look(); else clearTimeout(timer); });
-  window.addEventListener('pageshow', (e) => { if (e.persisted) { going = false; look(); } });
-  window.addEventListener('online', look);
+  // On the steps, it keeps trying: every few seconds, and as soon as the guest comes back from
+  // the Camera or Settings; in once the room opens.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) tryRoom(); else clearTimeout(again); });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) { trying = 0; tryRoom(); } });
+  window.addEventListener('online', tryRoom);
 
   drawWarn();
-  look();
+  tryRoom();
 })();
 </script>
 </body>
